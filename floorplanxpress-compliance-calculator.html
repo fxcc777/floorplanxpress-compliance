@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>FloorplanXpress Compliance Calculator</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<style>
+body {
+  font-family: Arial, sans-serif;
+  background:#f5f6f8;
+  padding:20px;
+}
+.header {
+  display:flex;
+  align-items:center;
+  gap:20px;
+  margin-bottom:20px;
+}
+.header img {
+  height:60px;
+  width:auto;
+}
+.card {
+  background:white;
+  padding:20px;
+  border-radius:8px;
+  max-width:1100px;
+  margin-bottom:20px;
+}
+table {
+  width:100%;
+  border-collapse:collapse;
+  margin-top:10px;
+}
+th, td {
+  border:1px solid #ccc;
+  padding:6px;
+  text-align:center;
+  font-size:14px;
+}
+input {
+  width:100%;
+  padding:6px;
+  margin-bottom:8px;
+}
+button {
+  padding:10px 16px;
+  margin-top:10px;
+  cursor:pointer;
+}
+.green { color:green; font-weight:bold }
+.red { color:red; font-weight:bold }
+.scroll {
+  max-height:350px;
+  overflow-y:auto;
+}
+</style>
+</head>
+
+<body>
+
+<div class="header">
+  <img src="https://m.bbb.org/prod/ProfileImages/2023/d8e8f274-2796-41a9-95f6-7f176b807bf4.png"
+       alt="FloorplanXpress Logo">
+  <div>
+    <h1>FloorplanXpress Compliance Calculator</h1>
+    <p>3-Month Bank Statement Review · 15-Day · 10% LOC Rule</p>
+  </div>
+</div>
+
+<div class="card">
+<h3>Account Information</h3>
+
+<label>Account Manager Name</label>
+<input id="manager">
+
+<label>Dealer Name</label>
+<input id="dealer">
+
+<label>Line of Credit ($)</label>
+<input id="loc" type="text" placeholder="E.g., 10,000">
+
+<label>Statement Start Date</label>
+<input id="startDate" type="date">
+
+<label>Statement End Date</label>
+<input id="endDate" type="date">
+</div>
+
+<div class="card">
+<h3>Activity Days (ONLY when balance changes)</h3>
+<table id="activityTable">
+<tr>
+  <th>Activity Date</th>
+  <th>Ending Balance ($)</th>
+</tr>
+</table>
+<button onclick="addRow()">Add Activity</button>
+</div>
+
+<div class="card">
+<button onclick="calculate()">Calculate Compliance</button>
+<button onclick="generatePDF()">Generate PDF Report</button>
+<button onclick="exportExcel()">Export to Excel</button>
+
+<h3 id="status"></h3>
+<p id="summary"></p>
+</div>
+
+<div class="card" id="detailsCard" style="display:none">
+<h3>Daily Compliance Breakdown</h3>
+<div class="scroll">
+<table id="detailsTable">
+<tr>
+  <th>Date</th>
+  <th>Ending Balance</th>
+  <th>10% Requirement</th>
+</tr>
+</table>
+</div>
+</div>
+
+<script>
+let results = {};
+
+function parseNumber(value) {
+  // Remove commas and convert to number
+  return Number(value.toString().replace(/,/g,''));
+}
+
+function addRow() {
+  const table = document.getElementById("activityTable");
+  const row = table.insertRow();
+  row.insertCell(0).innerHTML = `<input type="date">`;
+  row.insertCell(1).innerHTML = `<input type="text" placeholder="E.g., 1,000">`;
+}
+
+function calculate() {
+  const manager = document.getElementById("manager").value;
+  const dealer = document.getElementById("dealer").value;
+  const loc = parseNumber(document.getElementById("loc").value);
+  const startVal = document.getElementById("startDate").value;
+  const endVal = document.getElementById("endDate").value;
+
+  if (!manager || !dealer || !loc || !startVal || !endVal) {
+    alert("Please complete all required fields.");
+    return;
+  }
+
+  const start = new Date(startVal + "T00:00:00");
+  const end = new Date(endVal + "T00:00:00");
+  const min = loc * 0.10;
+
+  let activity = [...document.querySelectorAll("#activityTable tr")]
+    .slice(1)
+    .map(r => ({
+      date: new Date(r.cells[0].children[0].value + "T00:00:00"),
+      bal: parseNumber(r.cells[1].children[0].value)
+    }))
+    .filter(a => !isNaN(a.date) && !isNaN(a.bal))
+    .sort((a,b) => a.date - b.date);
+
+  if (activity.length === 0) {
+    alert("Enter at least one activity day.");
+    return;
+  }
+
+  if (activity[0].date > start) {
+    activity.unshift({ date: start, bal: activity[0].bal });
+  }
+
+  let qualifying = 0;
+  let currentBalance = activity[0].bal;
+  let idx = 0;
+
+  const table = document.getElementById("detailsTable");
+  table.innerHTML = `
+    <tr>
+      <th>Date</th>
+      <th>Ending Balance</th>
+      <th>10% Requirement</th>
+    </tr>
+  `;
+
+  for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+    if (idx + 1 < activity.length && d >= activity[idx + 1].date) {
+      idx++;
+      currentBalance = activity[idx].bal;
+    }
+
+    const meets = currentBalance >= min;
+    if (meets) qualifying++;
+
+    const row = table.insertRow();
+    row.insertCell(0).innerText = d.toISOString().split("T")[0];
+    row.insertCell(1).innerText = `$${currentBalance.toLocaleString()}`;
+    row.insertCell(2).innerText = meets ? "YES" : "NO";
+    row.cells[2].className = meets ? "green" : "red";
+  }
+
+  const compliant = qualifying >= 15;
+
+  document.getElementById("status").innerHTML =
+    compliant ? `<span class="green">COMPLIANT</span>` :
+                `<span class="red">NON-COMPLIANT</span>`;
+
+  document.getElementById("summary").innerText =
+`Manager: ${manager}
+Minimum Required Balance (10%): $${min.toLocaleString()}
+Qualifying Days: ${qualifying} / 15`;
+
+  document.getElementById("detailsCard").style.display = "block";
+
+  results = { manager, dealer, loc, min, qualifying, compliant, startVal, endVal };
+}
+
+function getDailyRows() {
+  const rows = [];
+  const table = document.getElementById("detailsTable");
+  for (let i = 1; i < table.rows.length; i++) {
+    const r = table.rows[i];
+    rows.push({
+      date: r.cells[0].innerText,
+      balance: r.cells[1].innerText,
+      meets: r.cells[2].innerText
+    });
+  }
+  return rows;
+}
+
+function generatePDF() {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF();
+  let y = 20;
+
+  doc.setFontSize(16);
+  doc.text("FloorplanXpress Compliance Report", 20, y);
+  y += 15;
+
+  doc.setFontSize(11);
+  doc.text(`Manager: ${results.manager}`, 20, y); y += 8;
+  doc.text(`Dealer: ${results.dealer}`, 20, y); y += 8;
+  doc.text(`Statement Period: ${results.startVal} to ${results.endVal}`, 20, y); y += 8;
+  doc.text(`Line of Credit: $${results.loc.toLocaleString()}`, 20, y); y += 8;
+  doc.text(`10% Minimum Balance: $${results.min.toLocaleString()}`, 20, y); y += 10;
+  doc.text(`Status: ${results.compliant ? "COMPLIANT" : "NON-COMPLIANT"}`, 20, y);
+  y += 12;
+
+  doc.text("Daily Compliance Breakdown", 20, y);
+  y += 8;
+
+  getDailyRows().forEach(r => {
+    if (y > 280) { doc.addPage(); y = 20; }
+    doc.text(r.date, 20, y);
+    doc.text(r.balance, 70, y);
+    doc.setTextColor(r.meets === "YES" ? 0 : 200, r.meets === "YES" ? 150 : 0, 0);
+    doc.text(r.meets, 150, y);
+    doc.setTextColor(0,0,0);
+    y += 6;
+  });
+
+  doc.save(`FloorplanXpress_Compliance_${results.dealer}.pdf`);
+}
+
+function exportExcel() {
+  let csv = `"Manager","Dealer","Date","Ending Balance","10% Met"\n`;
+  getDailyRows().forEach(r => {
+    csv += `"${results.manager}","${results.dealer}","${r.date}","${r.balance}","${r.meets}"\n`;
+  });
+
+  const blob = new Blob([csv], { type: "text/csv" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `FloorplanXpress_Compliance_${results.dealer}.csv`;
+  link.click();
+}
+</script>
+
+</body>
+</html>
